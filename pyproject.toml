@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "keplerbridge"
 version = "1.1.0"
-description = "Universal Modern AI & Compute Stack (PyTorch 2.x PrivateUse1, Native TensorFlow 2.x PluggableDevice, Keras 3, PTX 8.x->Kepler Lowerer, Dual-Die Optical-Flow FrameGen) for NVIDIA Kepler GPUs (sm_30/32/35/37)"
+description = "Native PyTorch, TensorFlow & PTX Runtime for NVIDIA Kepler GPUs"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
