@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "keplerbridge"
+version = "1.1.0"
+description = "Universal Modern AI & Compute Stack (PyTorch 2.x PrivateUse1, Native TensorFlow 2.x PluggableDevice, Keras 3, PTX 8.x->Kepler Lowerer, Dual-Die Optical-Flow FrameGen) for NVIDIA Kepler GPUs (sm_30/32/35/37)"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+torch = ["torch>=2.5"]
+tf = ["tensorflow>=2.16", "keras>=3.0"]
+dev = ["pytest>=8.0", "matplotlib>=3.8"]
+
+[project.scripts]
+kepler = "kepler_cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "python" }
+packages = ["torch_kepler", "tf_kepler"]
+py-modules = ["kepler_cli"]

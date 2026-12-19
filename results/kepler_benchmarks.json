@@ -1,0 +1,48 @@
+{
+  "hardware": "NVIDIA GRID K2 (2x GK104 sm_30, vBIOS mod 954 MHz / 3004 MHz) + Xeon E5-2698 v3",
+  "pytorch_version": "2.16.0+cpu",
+  "tensorflow_version": "2.22.0",
+  "sgemm_2048": {
+    "v0 Naive": {
+      "ms": 291.923,
+      "gflops": 58.85,
+      "temp_c": 42
+    },
+    "v1 Tiled16": {
+      "ms": 113.623,
+      "gflops": 151.2,
+      "temp_c": 42
+    },
+    "v2 SMX 64x64x16": {
+      "ms": 26.61,
+      "gflops": 645.62,
+      "temp_c": 43
+    },
+    "v3 SMX 64x64x16 (vec4+dblbuf)": {
+      "ms": 22.049,
+      "gflops": 779.16,
+      "temp_c": 43
+    },
+    "Dual-Die Split-M (incl PCIe)": {
+      "ms": 37.45,
+      "gflops": 917.48
+    }
+  },
+  "pytorch_mlp": {
+    "cpu_ms": 46.38,
+    "k2_1die_ms": 23.71,
+    "speedup": 1.96,
+    "max_abs_err": 0.0224609375
+  },
+  "tensorflow_matmul": {
+    "cpu_ms": 23.81,
+    "k2_native_1die_ms": 40.06,
+    "k2_dual_incl_pcie_ms": 53.89,
+    "speedup_native_1die": 0.59,
+    "speedup_dual_incl_pcie": 0.44,
+    "max_abs_err": 0.0004425048828125,
+    "warm_cpu_ms": 24.84,
+    "warm_k2_native_1die_ms": 25.55,
+    "warm_speedup_native_1die": 0.97
+  }
+}

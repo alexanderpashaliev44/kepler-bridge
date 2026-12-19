@@ -1,0 +1,17 @@
+build/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.obj
+*.o
+*.lib
+*.exp
+*.pdb
+*.ilk
+*.dll
+*.exe
+*.so
+*.rom
+*.bin
+.pytest_cache/

@@ -1,0 +1,6 @@
+LIBRARY tf_kepler_plugin
+EXPORTS
+    SE_InitPlugin
+    TF_InitKernel
+    kb_tf_plugin_kernel_calls
+    kb_tf_plugin_reset_calls
