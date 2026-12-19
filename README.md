@@ -1,4 +1,4 @@
-# KeplerBridge
+<h1><img src="./assets/icon.png" alt="KeplerBridge icon" width="40" align="absmiddle" /> KeplerBridge</h1>
 
 **Native PyTorch, TensorFlow & PTX Runtime for NVIDIA Kepler GPUs (`sm_30`, `sm_32`, `sm_35`, `sm_37`)**
 
