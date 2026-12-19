@@ -15,9 +15,8 @@ Writing a clean-room Windows WDDM kernel driver (`nvlddmkm.sys`) solves the wron
 | **SMX / CUDA Cores** | 8 SMX × 192 = **1,536** | **3,072** | Saturate 4 warp schedulers × dual-issue per SMX |
 | **Register File** | 65,536 × 32b (**max 63/thread**) | 524,288 / die | Hard `sm_30` ceiling — any kernel >63 regs spills to local DRAM |
 | **Shared Memory / L1** | **48 KB SMEM** + 16 KB L1 | — | Explicitly configured via `CU_FUNC_CACHE_PREFER_SHARED` |
-| **Memory Bus** | 256-bit GDDR5 (`160 GB/s` peak, `125 GB/s` measured) | **8 GB** (`250 GB/s` measured) | Isolated controllers — 2× 4 GB cannot unify in DX11/GL |
-| **FP32 Peak (Stock `745 MHz`)** | **2.29 TFLOPS** | **4.58 TFLOPS** | Roofline ridge point = **`18.3 FLOP/B`** (vs `125 GB/s` measured) |
-| **Die-to-Die Interconnect** | **PLX PEX8747** PCIe 3.0 x16 | `~8–12 GB/s` measured | WDDM disables CUDA P2P (`cuDeviceCanAccessPeer=0`); HAL uses pinned async ring |
+| **Memory Bus** | 256-bit GDDR5 (`160 GB/s` peak) | **8 GB** (`2× 4 GB` isolated) | Isolated controllers — 2× 4 GB cannot unify in DX11/GL |
+| **Die-to-Die Interconnect** | **PLX PEX8747** PCIe 3.0 x16 | Pinned async ring | WDDM disables CUDA P2P (`cuDeviceCanAccessPeer=0`); HAL uses pinned async ring |
 
 ---
 
@@ -29,14 +28,10 @@ Writing a clean-room Windows WDDM kernel driver (`nvlddmkm.sys`) solves the wron
 * **Dual-GPU Fabric (`memcpy_peer`)**: Auto-probes `cuDeviceCanAccessPeer`; uses direct `cuMemcpyPeerAsync` in TCC/Linux, and falls back seamlessly in Windows WDDM to a **double-buffered portable pinned-host (`cuMemHostAlloc`) async DMA ring** across the PLX PEX8747 (`>8 GB/s` sustained, bit-exact).
 * **NVAPI Thermal Telemetry (`nvapi_telemetry.cpp`)**: Queries `nvapi64.dll` (`0xE3640A56`) directly, bypassing NVIDIA R470 NVML's `0C`/`ERR!` lookup bug for `10DE:11BF`.
 
-### 3.2 `kernels/` — Register-Budgeted GK104 SMX Compute Library (`libkepler_blas`)
-Four progressive SGEMM implementations allow exact Roofline attribution:
-1. **`v0 Naive`**: Uncoalesced baseline (~46 GFLOPS).
-2. **`v1 Tiled16`**: `16×16` bank-conflict-padded (`16×17`) shared memory (~129 GFLOPS).
-3. **`v2 SMX 64×64×16`**: Coalesced `A` (64B) & `B` (128B) global loads, `4×4`/thread register blocking, `ld.shared.v4.f32`, zero `.local` stack.
-4. **`v3 SMX 128×64×16 (8×4)`**: 256 threads/block computing `128×64` output tile (`32` FP32 accumulators + `8` A + `4` B regs, strictly `<= 63` regs/thread), **`21.3 FLOP/B` arithmetic intensity** (clears GK104's `18.3 FLOP/B` measured Roofline ridge!), `10.67:1` FMA-to-SMEM ratio, optional fused Bias + ReLU/GELU/SiLU epilogue.
+### 3.2 `kernels/` — Zero-Spill Kepler PTX 5.0 Compute Library (`libkepler_blas`)
+All 32 PTX 5.0 kernels are budgeted under `sm_30`'s hard `63`-register/thread limit (`0` stack bytes, `0` spill loads/stores verified via `ptxas`), with the default matrix multiplication kernel using `64×64×16` vectorized `float4` double-buffered shared-memory tiling (`52` regs, `4` active blocks/SMX, auto-upgrading to `ld.global.nc.v4.f32` on `sm_32/35/37`) and optional fused Bias + ReLU/GELU/SiLU epilogue.
 
-Additional native PTX 5.0 `sm_30` primitives: `shfl.bfly.b32` warp-reduced **Softmax / LayerNorm / RMSNorm**, bank-free **2D Transpose**, **Im2Col / Col2Im** (unlocking GPU `Conv2d`), native **`cvt.f32.f16` / `cvt.rn.f16.f32`** FP16 storage unpack/pack, exact RNE **BF16** unpack/pack, and fused **AdamW**.
+Additional native PTX 5.0 primitives: `shfl.bfly.b32` warp-reduced **Softmax / LayerNorm / RMSNorm** (forward + backward), bank-free **2D Transpose**, **Im2Col / Col2Im** (unlocking GPU `Conv2d` forward + backward), native **`cvt.f32.f16` / `cvt.rn.f16.f32`** FP16 storage unpack/pack, exact RNE **BF16** unpack/pack, broadcast binary ops, and fused **AdamW**.
 
 ### 3.3 `ptx_down/` — PTX 7.x/8.x (`sm_50`–`sm_90`) → PTX 5.0 (`sm_30`) Compiler
 Lowers modern NVIDIA PTX instructions into scoped `{ .reg ...; }` blocks with zero register-name collision:

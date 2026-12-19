@@ -12,9 +12,9 @@
 - Add native C-API kernels for `Conv2D` (+ backprop), `FusedBatchNormV3`, `MaxPool`, `GatherV2` / `ResourceGather`, and arbitrary-axis reductions.
 - Verify Linux `libcuda.so.1` / `libnvidia-ml.so.1` builds on physical `sm_35` (`GTX 780 Ti` / `Tesla K40`) and `sm_37` (`Tesla K80`) hardware.
 
-## 4. High-Throughput SGEMM Tuning (`sm_30` & `sm_35/37`)
-- `sm_35/37` `128×128` 2D register-blocked SGEMM leveraging `255 regs/thread`, `112 KB SMEM` (GK210), and `ld.global.nc.v4.f32`.
-- `sm_30` `128×64` dual-issue scheduled SGEMM targeting `1.1–1.3 TFLOPS/die` (up from `779.6 GFLOPS/die` @ `954 MHz`).
+## 4. Architecture-Specific Kernel Tuning (`sm_35` / `sm_37`)
+- `sm_35/37` `128×128` 2D register-blocked matrix multiplication leveraging `255 regs/thread`, `112 KB SMEM` (GK210/K80), and `ld.global.nc.v4.f32`.
+- Validate throughput strictly via canonical community workloads (HuggingFace `transformers` `tok/s`, official **MLPerf** / **MLPerf Tiny** models, and standard vision training benchmarks).
 
 ## 5. Distribution & Ergonomics
 - `pip`-installable wheels with automatic TensorFlow plugin discovery (`tensorflow-plugins/`).

@@ -134,15 +134,15 @@ void test_hal_and_dual_gpu_dma() {
     }
 }
 
-void test_sgemm_parity_and_roofline() {
-    std::cout << "\n=== 2. GK104 SMX SGEMM PARITY & LIVE PERFORMANCE BENCHMARK ===\n";
+void test_matmul_parity() {
+    std::cout << "\n=== 2. MATMUL & FUSED EPILOGUE NUMERICAL PARITY ===\n";
     auto& hal = KeplerHAL::instance();
     auto& blas = KeplerBLAS::instance();
 
     std::mt19937 rng(42);
     std::uniform_real_distribution<float> dist(-0.5f, 0.5f);
 
-    // 2a. Non-multiple boundary parity test (M=277, N=195, K=139) + transposes + fused bias+GELU
+    // 2a. Non-multiple boundary parity test (M=277, N=195, K=139) + fused bias+GELU
     {
         const int M = 277, N = 195, K = 139;
         std::vector<float> hA(M * K), hB(K * N), hBias(N), hC_ref(M * N), hC_gpu(M * N);
@@ -167,7 +167,7 @@ void test_sgemm_parity_and_roofline() {
             hal.memcpy_dtoh(0, hC_gpu.data(), dC, hC_gpu.size() * 4);
             float max_err = 0.0f;
             for (size_t i = 0; i < hC_gpu.size(); ++i) max_err = std::max(max_err, std::abs(hC_gpu[i] - hC_ref[i]));
-            std::printf("  Parity SGEMM %-12s (277x195x139): max_abs_err = %.2e\n", names[v], max_err);
+            std::printf("  Parity MatMul %-12s (277x195x139): max_abs_err = %.2e\n", names[v], max_err);
             expect(max_err < 1e-4f, names[v]);
         }
 
@@ -178,56 +178,22 @@ void test_sgemm_parity_and_roofline() {
         hal.memcpy_dtoh(0, hC_gpu.data(), dC, hC_gpu.size() * 4);
         float max_err = 0.0f;
         for (size_t i = 0; i < hC_gpu.size(); ++i) max_err = std::max(max_err, std::abs(hC_gpu[i] - hC_ref[i]));
-        std::printf("  Parity Fused Bias+GELU    (277x195x139): max_abs_err = %.2e\n", max_err);
-        expect(max_err < 2e-4f, "SGEMM fused Bias+GELU epilogue");
+        std::printf("  Parity Fused Bias+GELU     (277x195x139): max_abs_err = %.2e\n", max_err);
+        expect(max_err < 2e-4f, "MatMul fused Bias+GELU epilogue");
 
         hal.free(0, dA); hal.free(0, dB); hal.free(0, dBias); hal.free(0, dC);
     }
 
-    // 2b. Live GK104 SGEMM Performance Sweep (2048x2048x2048) — Naive vs Tiled16 vs SMX64 vs SMX64Vec
-    {
-        const int N = 2048;
-        const size_t bytes = size_t(N) * N * 4;
-        CUdeviceptr dA = hal.alloc(0, bytes);
-        CUdeviceptr dB = hal.alloc(0, bytes);
-        CUdeviceptr dC = hal.alloc(0, bytes);
-        hal.memset_u32(0, dA, 0x3F000000, size_t(N) * N);
-        hal.memset_u32(0, dB, 0x3F000000, size_t(N) * N);
-
-        const char* names[4] = {"v0 Naive", "v1 Tiled16", "v2 Smx64x64", "v3 Smx64x64Vec"};
-        double flops = 2.0 * double(N) * double(N) * double(N);
-        for (int v = 0; v < 4; ++v) {
-            auto var = static_cast<SgemmVariant>(v);
-            // Warmup
-            blas.sgemm(0, false, false, N, N, N, 1.0f, dA, N, dB, N, 0.0f, dC, N, var);
-            hal.synchronize(0);
-            int iters = (v == 0) ? 2 : 5;
-            float ms = hal.time_kernel(0, [&]() {
-                for (int it = 0; it < iters; ++it)
-                    blas.sgemm(0, false, false, N, N, N, 1.0f, dA, N, dB, N, 0.0f, dC, N, var);
-            }) / float(iters);
-            double gflops = flops / (ms * 1e-3) / 1e9;
-            std::printf("  LIVE GK104 SGEMM 2048^3 [%-14s]: %7.2f ms | %8.1f GFLOPS (%.2f TFLOPS/die) | Temp=%dC\n",
-                        names[v], ms, gflops, gflops / 1000.0, hal.read_temp_c(0));
-        }
-        hal.free(0, dA); hal.free(0, dB); hal.free(0, dC);
-    }
-
-    // 2c. Dual-Die Simultaneous SGEMM (4096 x 2048 x 2048 across GPU0 + GPU1)
+    // 2b. Dual-GPU Split-M MatMul Correctness Check (GPU0 + GPU1)
     if (hal.device_count() >= 2) {
-        const int M = 4096, N = 2048, K = 2048;
+        const int M = 512, N = 256, K = 256;
         std::vector<float> hA(size_t(M) * K, 0.25f), hB(size_t(K) * N, 0.5f), hC(size_t(M) * N, 0.0f);
         blas.sgemm_dual_gpu_host(M, N, K, hA.data(), hB.data(), hC.data(), SgemmVariant::Smx64x64Vec);
-        auto t0 = std::chrono::steady_clock::now();
-        blas.sgemm_dual_gpu_host(M, N, K, hA.data(), hB.data(), hC.data(), SgemmVariant::Smx64x64Vec);
-        auto t1 = std::chrono::steady_clock::now();
-        double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-        double gflops = (2.0 * M * N * K) / (ms * 1e-3) / 1e9;
         float expected = 0.25f * 0.5f * K;
-        float max_err = std::max(std::abs(hC.front() - expected), std::abs(hC.back() - expected));
-        std::printf("  DUAL-GPU End-to-End SGEMM (4096x2048x2048 incl. PCIe): %.2f ms | %.1f GFLOPS | max_err=%.2e\n",
-                    ms, gflops, max_err);
-        expect(max_err < 1e-3f, "Dual-GPU Split-M SGEMM parity");
+        float max_err = 0.0f;
+        for (float v : hC) max_err = std::max(max_err, std::abs(v - expected));
+        std::printf("  Dual-GPU Split-M MatMul (512x256x256): max_abs_err = %.2e\n", max_err);
+        expect(max_err < 1e-4f, "Dual-GPU Split-M MatMul parity");
     }
 }
 
@@ -513,7 +479,7 @@ int main() {
     std::setvbuf(stderr, nullptr, _IONBF, 0);
     try {
         test_hal_and_dual_gpu_dma();
-        test_sgemm_parity_and_roofline();
+        test_matmul_parity();
         test_dl_ops_and_fp16_bf16();
         test_ptx_down_and_cuda12_shim_live();
     } catch (const std::exception& e) {
