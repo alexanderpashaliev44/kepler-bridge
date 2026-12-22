@@ -75,6 +75,19 @@ void KeplerBLAS::ensure_compiled(int dev) {
     k.unpack_bf16     = hal.get_function(k.mod, "unpack_bf16");
     k.pack_bf16       = hal.get_function(k.mod, "pack_bf16");
     k.adamw_step      = hal.get_function(k.mod, "adamw_step");
+    k.exp_f32         = hal.get_function(k.mod, "exp_f32");
+    k.log_f32         = hal.get_function(k.mod, "log_f32");
+    k.sqrt_f32        = hal.get_function(k.mod, "sqrt_f32");
+    k.rsqrt_f32       = hal.get_function(k.mod, "rsqrt_f32");
+    k.sin_f32         = hal.get_function(k.mod, "sin_f32");
+    k.cos_f32         = hal.get_function(k.mod, "cos_f32");
+    k.neg_f32         = hal.get_function(k.mod, "neg_f32");
+    k.abs_f32         = hal.get_function(k.mod, "abs_f32");
+    k.embedding_i64   = hal.get_function(k.mod, "embedding_i64");
+    k.embedding_i32   = hal.get_function(k.mod, "embedding_i32");
+    k.masked_fill_u8  = hal.get_function(k.mod, "masked_fill_u8");
+    k.where_u8        = hal.get_function(k.mod, "where_u8");
+    k.argmax_row      = hal.get_function(k.mod, "argmax_row");
     k.ready = true;
 }
 
@@ -402,6 +415,91 @@ void KeplerBLAS::adamw_step_f32(int dev, CUdeviceptr param, CUdeviceptr grad,
     float inv_bc2 = 1.0f / (1.0f - std::pow(beta2, static_cast<float>(step)));
     void* p[] = { &param, &grad, &exp_avg, &exp_avg_sq, &un, &lr, &beta1, &beta2, &eps, &weight_decay, &inv_bc1, &inv_bc2 };
     KeplerHAL::instance().launch_kernel_on_stream(dev, dk_[dev].adamw_step, div_up(n, 256), 1, 1, 256, 1, 1, 0, stream, p);
+}
+
+void KeplerBLAS::exp_f32(int dev, CUdeviceptr x, CUdeviceptr out, size_t n, CUstream stream) {
+    if (!n) return; ensure_compiled(dev);
+    uint64_t un = n; void* p[] = { &x, &out, &un };
+    KeplerHAL::instance().launch_kernel_on_stream(dev, dk_[dev].exp_f32, div_up(n, 256), 1, 1, 256, 1, 1, 0, stream, p);
+}
+
+void KeplerBLAS::log_f32(int dev, CUdeviceptr x, CUdeviceptr out, size_t n, CUstream stream) {
+    if (!n) return; ensure_compiled(dev);
+    uint64_t un = n; void* p[] = { &x, &out, &un };
+    KeplerHAL::instance().launch_kernel_on_stream(dev, dk_[dev].log_f32, div_up(n, 256), 1, 1, 256, 1, 1, 0, stream, p);
+}
+
+void KeplerBLAS::sqrt_f32(int dev, CUdeviceptr x, CUdeviceptr out, size_t n, CUstream stream) {
+    if (!n) return; ensure_compiled(dev);
+    uint64_t un = n; void* p[] = { &x, &out, &un };
+    KeplerHAL::instance().launch_kernel_on_stream(dev, dk_[dev].sqrt_f32, div_up(n, 256), 1, 1, 256, 1, 1, 0, stream, p);
+}
+
+void KeplerBLAS::rsqrt_f32(int dev, CUdeviceptr x, CUdeviceptr out, size_t n, CUstream stream) {
+    if (!n) return; ensure_compiled(dev);
+    uint64_t un = n; void* p[] = { &x, &out, &un };
+    KeplerHAL::instance().launch_kernel_on_stream(dev, dk_[dev].rsqrt_f32, div_up(n, 256), 1, 1, 256, 1, 1, 0, stream, p);
+}
+
+void KeplerBLAS::sin_f32(int dev, CUdeviceptr x, CUdeviceptr out, size_t n, CUstream stream) {
+    if (!n) return; ensure_compiled(dev);
+    uint64_t un = n; void* p[] = { &x, &out, &un };
+    KeplerHAL::instance().launch_kernel_on_stream(dev, dk_[dev].sin_f32, div_up(n, 256), 1, 1, 256, 1, 1, 0, stream, p);
+}
+
+void KeplerBLAS::cos_f32(int dev, CUdeviceptr x, CUdeviceptr out, size_t n, CUstream stream) {
+    if (!n) return; ensure_compiled(dev);
+    uint64_t un = n; void* p[] = { &x, &out, &un };
+    KeplerHAL::instance().launch_kernel_on_stream(dev, dk_[dev].cos_f32, div_up(n, 256), 1, 1, 256, 1, 1, 0, stream, p);
+}
+
+void KeplerBLAS::neg_f32(int dev, CUdeviceptr x, CUdeviceptr out, size_t n, CUstream stream) {
+    if (!n) return; ensure_compiled(dev);
+    uint64_t un = n; void* p[] = { &x, &out, &un };
+    KeplerHAL::instance().launch_kernel_on_stream(dev, dk_[dev].neg_f32, div_up(n, 256), 1, 1, 256, 1, 1, 0, stream, p);
+}
+
+void KeplerBLAS::abs_f32(int dev, CUdeviceptr x, CUdeviceptr out, size_t n, CUstream stream) {
+    if (!n) return; ensure_compiled(dev);
+    uint64_t un = n; void* p[] = { &x, &out, &un };
+    KeplerHAL::instance().launch_kernel_on_stream(dev, dk_[dev].abs_f32, div_up(n, 256), 1, 1, 256, 1, 1, 0, stream, p);
+}
+
+void KeplerBLAS::embedding_i64_f32(int dev, CUdeviceptr weight, CUdeviceptr indices_i64, CUdeviceptr out,
+                                   int num_indices, int embed_dim, int vocab_size, CUstream stream) {
+    if (num_indices <= 0 || embed_dim <= 0) return; ensure_compiled(dev);
+    uint32_t tot = static_cast<uint32_t>(num_indices) * static_cast<uint32_t>(embed_dim);
+    uint32_t ud = static_cast<uint32_t>(embed_dim), uv = static_cast<uint32_t>(vocab_size);
+    void* p[] = { &weight, &indices_i64, &out, &tot, &ud, &uv };
+    KeplerHAL::instance().launch_kernel_on_stream(dev, dk_[dev].embedding_i64, div_up(tot, 256), 1, 1, 256, 1, 1, 0, stream, p);
+}
+
+void KeplerBLAS::embedding_i32_f32(int dev, CUdeviceptr weight, CUdeviceptr indices_i32, CUdeviceptr out,
+                                   int num_indices, int embed_dim, int vocab_size, CUstream stream) {
+    if (num_indices <= 0 || embed_dim <= 0) return; ensure_compiled(dev);
+    uint32_t tot = static_cast<uint32_t>(num_indices) * static_cast<uint32_t>(embed_dim);
+    uint32_t ud = static_cast<uint32_t>(embed_dim), uv = static_cast<uint32_t>(vocab_size);
+    void* p[] = { &weight, &indices_i32, &out, &tot, &ud, &uv };
+    KeplerHAL::instance().launch_kernel_on_stream(dev, dk_[dev].embedding_i32, div_up(tot, 256), 1, 1, 256, 1, 1, 0, stream, p);
+}
+
+void KeplerBLAS::masked_fill_u8_f32(int dev, CUdeviceptr inout, CUdeviceptr mask_u8, size_t n, float val, CUstream stream) {
+    if (!n) return; ensure_compiled(dev);
+    uint64_t un = n; void* p[] = { &inout, &mask_u8, &un, &val };
+    KeplerHAL::instance().launch_kernel_on_stream(dev, dk_[dev].masked_fill_u8, div_up(n, 256), 1, 1, 256, 1, 1, 0, stream, p);
+}
+
+void KeplerBLAS::where_u8_f32(int dev, CUdeviceptr cond_u8, CUdeviceptr x, CUdeviceptr y, CUdeviceptr out, size_t n, CUstream stream) {
+    if (!n) return; ensure_compiled(dev);
+    uint64_t un = n; void* p[] = { &cond_u8, &x, &y, &out, &un };
+    KeplerHAL::instance().launch_kernel_on_stream(dev, dk_[dev].where_u8, div_up(n, 256), 1, 1, 256, 1, 1, 0, stream, p);
+}
+
+void KeplerBLAS::argmax_row_f32(int dev, CUdeviceptr x, CUdeviceptr out_i64, int rows, int cols, CUstream stream) {
+    if (rows <= 0 || cols <= 0) return; ensure_compiled(dev);
+    uint32_t r = static_cast<uint32_t>(rows), c = static_cast<uint32_t>(cols);
+    void* p[] = { &x, &out_i64, &r, &c };
+    KeplerHAL::instance().launch_kernel_on_stream(dev, dk_[dev].argmax_row, r, 1, 1, 256, 1, 1, 0, stream, p);
 }
 
 } // namespace kepler

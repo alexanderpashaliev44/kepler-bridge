@@ -67,6 +67,23 @@ public:
     void silu_backward_f32(int dev, CUdeviceptr grad_out, CUdeviceptr x, CUdeviceptr grad_in, size_t n, CUstream stream = nullptr);
     void tanh_f32(int dev, CUdeviceptr x, CUdeviceptr out, size_t n, CUstream stream = nullptr);
     void sigmoid_f32(int dev, CUdeviceptr x, CUdeviceptr out, size_t n, CUstream stream = nullptr);
+    void exp_f32(int dev, CUdeviceptr x, CUdeviceptr out, size_t n, CUstream stream = nullptr);
+    void log_f32(int dev, CUdeviceptr x, CUdeviceptr out, size_t n, CUstream stream = nullptr);
+    void sqrt_f32(int dev, CUdeviceptr x, CUdeviceptr out, size_t n, CUstream stream = nullptr);
+    void rsqrt_f32(int dev, CUdeviceptr x, CUdeviceptr out, size_t n, CUstream stream = nullptr);
+    void sin_f32(int dev, CUdeviceptr x, CUdeviceptr out, size_t n, CUstream stream = nullptr);
+    void cos_f32(int dev, CUdeviceptr x, CUdeviceptr out, size_t n, CUstream stream = nullptr);
+    void neg_f32(int dev, CUdeviceptr x, CUdeviceptr out, size_t n, CUstream stream = nullptr);
+    void abs_f32(int dev, CUdeviceptr x, CUdeviceptr out, size_t n, CUstream stream = nullptr);
+
+    // Transformer / LLM Lookup, Masking & Greedy Decode kernels
+    void embedding_i64_f32(int dev, CUdeviceptr weight, CUdeviceptr indices_i64, CUdeviceptr out,
+                           int num_indices, int embed_dim, int vocab_size, CUstream stream = nullptr);
+    void embedding_i32_f32(int dev, CUdeviceptr weight, CUdeviceptr indices_i32, CUdeviceptr out,
+                           int num_indices, int embed_dim, int vocab_size, CUstream stream = nullptr);
+    void masked_fill_u8_f32(int dev, CUdeviceptr inout, CUdeviceptr mask_u8, size_t n, float val, CUstream stream = nullptr);
+    void where_u8_f32(int dev, CUdeviceptr cond_u8, CUdeviceptr x, CUdeviceptr y, CUdeviceptr out, size_t n, CUstream stream = nullptr);
+    void argmax_row_f32(int dev, CUdeviceptr x, CUdeviceptr out_i64, int rows, int cols, CUstream stream = nullptr);
 
     // Reduction & Normalization kernels (Kepler warp-shuffle shfl.bfly accelerated, Forward + Backward!)
     void sum_all_f32(int dev, CUdeviceptr x, CUdeviceptr out_scalar, size_t n, float scale = 1.0f, CUstream stream = nullptr);
@@ -150,6 +167,19 @@ private:
         CUfunction unpack_bf16 = nullptr;
         CUfunction pack_bf16 = nullptr;
         CUfunction adamw_step = nullptr;
+        CUfunction exp_f32 = nullptr;
+        CUfunction log_f32 = nullptr;
+        CUfunction sqrt_f32 = nullptr;
+        CUfunction rsqrt_f32 = nullptr;
+        CUfunction sin_f32 = nullptr;
+        CUfunction cos_f32 = nullptr;
+        CUfunction neg_f32 = nullptr;
+        CUfunction abs_f32 = nullptr;
+        CUfunction embedding_i64 = nullptr;
+        CUfunction embedding_i32 = nullptr;
+        CUfunction masked_fill_u8 = nullptr;
+        CUfunction where_u8 = nullptr;
+        CUfunction argmax_row = nullptr;
     };
     DeviceKernels dk_[16]{};
 };

@@ -1177,6 +1177,168 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor> kepler_convolution_backward_overr
     return std::make_tuple(move(std::get<0>(res)), move(std::get<1>(res)), move(std::get<2>(res)));
 }
 
+#define KEPLER_UNARY_OP(fn_name, blas_method, fallback_call, fb_tag)                                \
+at::Tensor fn_name(const at::Tensor& self) {                                                        \
+    if (self.scalar_type() == at::kFloat && self.numel() > 0) {                                     \
+        at::Tensor x = self.contiguous();                                                           \
+        auto out = kepler_empty_memory_format(x.sizes(), at::kFloat, std::nullopt,                  \
+                                              x.device(), std::nullopt, std::nullopt);              \
+        kepler::KeplerBLAS::instance().blas_method(dev_of(x), ptr_of(x), ptr_of(out), x.numel());   \
+        g_native_gpu_ops++;                                                                         \
+        return out;                                                                                 \
+    }                                                                                               \
+    record_fallback(fb_tag);                                                                        \
+    return fallback_call(self.to(at::kCPU)).to(self.device());                                      \
+}
+
+KEPLER_UNARY_OP(kepler_exp,   exp_f32,   at::exp,   "aten::exp")
+KEPLER_UNARY_OP(kepler_log,   log_f32,   at::log,   "aten::log")
+KEPLER_UNARY_OP(kepler_sqrt,  sqrt_f32,  at::sqrt,  "aten::sqrt")
+KEPLER_UNARY_OP(kepler_rsqrt, rsqrt_f32, at::rsqrt, "aten::rsqrt")
+KEPLER_UNARY_OP(kepler_sin,   sin_f32,   at::sin,   "aten::sin")
+KEPLER_UNARY_OP(kepler_cos,   cos_f32,   at::cos,   "aten::cos")
+KEPLER_UNARY_OP(kepler_neg,   neg_f32,   at::neg,   "aten::neg")
+KEPLER_UNARY_OP(kepler_abs,   abs_f32,   at::abs,   "aten::abs")
+
+at::Tensor kepler_embedding(const at::Tensor& weight, const at::Tensor& indices,
+                            int64_t padding_idx, bool scale_grad_by_freq, bool sparse) {
+    if (weight.dim() == 2 && weight.scalar_type() == at::kFloat &&
+        (indices.scalar_type() == at::kLong || indices.scalar_type() == at::kInt) &&
+        indices.numel() > 0) {
+        int dev = dev_of(weight);
+        at::Tensor w = weight.contiguous();
+        at::Tensor idx = (indices.device().type() == c10::DeviceType::PrivateUse1)
+                             ? indices.contiguous()
+                             : indices.to(weight.device()).contiguous();
+        int vocab = static_cast<int>(w.size(0));
+        int dim   = static_cast<int>(w.size(1));
+        std::vector<int64_t> out_shape(idx.sizes().begin(), idx.sizes().end());
+        out_shape.push_back(dim);
+        auto out = kepler_empty_memory_format(out_shape, at::kFloat, std::nullopt, w.device(), std::nullopt, std::nullopt);
+        if (idx.scalar_type() == at::kLong) {
+            kepler::KeplerBLAS::instance().embedding_i64_f32(dev, ptr_of(w), ptr_of(idx), ptr_of(out),
+                                                             static_cast<int>(idx.numel()), dim, vocab);
+        } else {
+            kepler::KeplerBLAS::instance().embedding_i32_f32(dev, ptr_of(w), ptr_of(idx), ptr_of(out),
+                                                             static_cast<int>(idx.numel()), dim, vocab);
+        }
+        g_native_gpu_ops++;
+        return out;
+    }
+    record_fallback("aten::embedding");
+    return at::embedding(weight.to(at::kCPU), indices.to(at::kCPU), padding_idx, scale_grad_by_freq, sparse).to(weight.device());
+}
+
+at::Tensor& kepler_masked_fill_scalar_(at::Tensor& self, const at::Tensor& mask, const at::Scalar& value) {
+    if (self.scalar_type() == at::kFloat && self.is_contiguous() && self.numel() > 0 &&
+        (mask.scalar_type() == at::kBool || mask.scalar_type() == at::kByte)) {
+        at::Tensor m_exp = (mask.sizes() == self.sizes()) ? mask : mask.expand(self.sizes());
+        at::Tensor mc = (m_exp.device() == self.device()) ? m_exp.contiguous() : m_exp.to(self.device()).contiguous();
+        kepler::KeplerBLAS::instance().masked_fill_u8_f32(
+            dev_of(self), ptr_of(self), ptr_of(mc), self.numel(), value.toFloat());
+        g_native_gpu_ops++;
+        return self;
+    }
+    record_fallback("aten::masked_fill_.Scalar");
+    at::Tensor tmp = self.to(at::kCPU);
+    tmp.masked_fill_(mask.to(at::kCPU), value);
+    self.copy_(tmp);
+    return self;
+}
+
+at::Tensor kepler_where_self(const at::Tensor& condition, const at::Tensor& self, const at::Tensor& other) {
+    if (self.scalar_type() == at::kFloat && other.scalar_type() == at::kFloat &&
+        (condition.scalar_type() == at::kBool || condition.scalar_type() == at::kByte) && self.numel() > 0) {
+        auto bshape = at::infer_size(at::infer_size(condition.sizes(), self.sizes()), other.sizes());
+        at::Tensor c_c = condition.expand(bshape).to(self.device()).contiguous();
+        at::Tensor x_c = self.expand(bshape).to(self.device()).contiguous();
+        at::Tensor y_c = other.expand(bshape).to(self.device()).contiguous();
+        auto out = kepler_empty_memory_format(bshape, at::kFloat, std::nullopt, self.device(), std::nullopt, std::nullopt);
+        kepler::KeplerBLAS::instance().where_u8_f32(dev_of(self), ptr_of(c_c), ptr_of(x_c), ptr_of(y_c), ptr_of(out), out.numel());
+        g_native_gpu_ops++;
+        return out;
+    }
+    record_fallback("aten::where.self");
+    return at::where(condition.to(at::kCPU), self.to(at::kCPU), other.to(at::kCPU)).to(self.device());
+}
+
+at::Tensor kepler_cat(const at::ITensorListRef& tensors, int64_t dim) {
+    auto vec = tensors.materialize();
+    if (!vec.empty()) {
+        const at::Tensor& first = vec[0];
+        int64_t ndim = first.dim();
+        int64_t d = dim < 0 ? dim + ndim : dim;
+        bool ok = (ndim > 0 && d >= 0 && d < ndim);
+        int64_t cat_size = 0;
+        for (const at::Tensor& t : vec) {
+            if (t.device() != first.device() || t.scalar_type() != first.scalar_type() || t.dim() != ndim) { ok = false; break; }
+            for (int64_t ax = 0; ax < ndim; ++ax) {
+                if (ax != d && t.size(ax) != first.size(ax)) { ok = false; break; }
+            }
+            cat_size += t.size(d);
+        }
+        if (ok && d == 0) {
+            std::vector<int64_t> out_shape(first.sizes().begin(), first.sizes().end());
+            out_shape[0] = cat_size;
+            auto out = kepler_empty_memory_format(out_shape, first.scalar_type(), std::nullopt, first.device(), std::nullopt, std::nullopt);
+            size_t byte_off = 0;
+            int dev = dev_of(first);
+            auto& hal = kepler::KeplerHAL::instance();
+            for (const at::Tensor& t : vec) {
+                if (t.numel() == 0) continue;
+                at::Tensor tc = t.contiguous();
+                size_t nb = tc.nbytes();
+                hal.memcpy_dtod(dev, ptr_of(out) + byte_off, ptr_of(tc), nb, true);
+                byte_off += nb;
+            }
+            g_native_gpu_ops++;
+            return out;
+        }
+        if (ok) {
+            std::vector<int64_t> out_shape(first.sizes().begin(), first.sizes().end());
+            out_shape[d] = cat_size;
+            auto out = kepler_empty_memory_format(out_shape, first.scalar_type(), std::nullopt, first.device(), std::nullopt, std::nullopt);
+            int64_t offset = 0;
+            for (const at::Tensor& t : vec) {
+                if (t.numel() == 0) continue;
+                out.narrow(d, offset, t.size(d)).copy_(t);
+                offset += t.size(d);
+            }
+            g_native_gpu_ops++;
+            return out;
+        }
+    }
+    record_fallback("aten::cat");
+    std::vector<at::Tensor> cpu_ts;
+    c10::Device dev = vec.empty() ? c10::Device(c10::DeviceType::CPU) : vec[0].get().device();
+    for (const at::Tensor& t : vec) cpu_ts.push_back(t.to(at::kCPU));
+    return at::cat(cpu_ts, dim).to(dev);
+}
+
+at::Tensor kepler_argmax(const at::Tensor& self, std::optional<int64_t> dim, bool keepdim) {
+    if (self.scalar_type() == at::kFloat && self.numel() > 0 &&
+        (!dim.has_value() || (*dim < 0 ? *dim + self.dim() : *dim) == self.dim() - 1)) {
+        at::Tensor x = self.contiguous();
+        if (!dim.has_value()) {
+            auto out = kepler_empty_memory_format(keepdim ? std::vector<int64_t>(x.dim(), 1) : std::vector<int64_t>{},
+                                                  at::kLong, std::nullopt, x.device(), std::nullopt, std::nullopt);
+            kepler::KeplerBLAS::instance().argmax_row_f32(dev_of(x), ptr_of(x), ptr_of(out), 1, static_cast<int>(x.numel()));
+            g_native_gpu_ops++;
+            return out;
+        }
+        int cols = static_cast<int>(x.size(-1));
+        int rows = static_cast<int>(x.numel() / cols);
+        std::vector<int64_t> out_shape(x.sizes().begin(), x.sizes().end() - 1);
+        if (keepdim) out_shape.push_back(1);
+        auto out = kepler_empty_memory_format(out_shape, at::kLong, std::nullopt, x.device(), std::nullopt, std::nullopt);
+        kepler::KeplerBLAS::instance().argmax_row_f32(dev_of(x), ptr_of(x), ptr_of(out), rows, cols);
+        g_native_gpu_ops++;
+        return out;
+    }
+    record_fallback("aten::argmax");
+    return at::argmax(self.to(at::kCPU), dim, keepdim).to(self.device());
+}
+
 void kepler_cpu_fallback(const c10::OperatorHandle& op, torch::jit::Stack* stack) {
     record_fallback(op.schema().name().c_str());
     at::native::cpu_fallback(op, stack);
@@ -1225,6 +1387,19 @@ TORCH_LIBRARY_IMPL(aten, PrivateUse1, m) {
     m.impl("silu_backward",              &kepler_silu_backward);
     m.impl("sigmoid",                    &kepler_sigmoid);
     m.impl("tanh",                       &kepler_tanh);
+    m.impl("exp",                        &kepler_exp);
+    m.impl("log",                        &kepler_log);
+    m.impl("sqrt",                       &kepler_sqrt);
+    m.impl("rsqrt",                      &kepler_rsqrt);
+    m.impl("sin",                        &kepler_sin);
+    m.impl("cos",                        &kepler_cos);
+    m.impl("neg",                        &kepler_neg);
+    m.impl("abs",                        &kepler_abs);
+    m.impl("embedding",                  &kepler_embedding);
+    m.impl("masked_fill_.Scalar",        &kepler_masked_fill_scalar_);
+    m.impl("where.self",                 &kepler_where_self);
+    m.impl("cat",                        &kepler_cat);
+    m.impl("argmax",                     &kepler_argmax);
     m.impl("_softmax",                   &kepler_softmax);
     m.impl("_softmax_backward_data",     &kepler_softmax_backward);
     m.impl("native_layer_norm",          &kepler_native_layer_norm);
@@ -1309,6 +1484,13 @@ PYBIND11_MODULE(_kepler_C, m) {
         auto& h = kepler::KeplerHAL::instance();
         if (!h.is_initialized()) h.initialize();
         return h.device_count();
+    });
+    m.def("current_device", []() { return static_cast<int>(g_current_device); });
+    m.def("set_device", [](int dev) {
+        g_current_device = static_cast<c10::DeviceIndex>(dev >= 0 ? dev : 0);
+        if (kepler::KeplerHAL::instance().is_initialized()) {
+            kepler::KeplerHAL::instance().set_device(dev);
+        }
     });
     m.def("device_name", [](int dev) { return kepler::KeplerHAL::instance().device_info(dev).name; });
     m.def("device_arch_info", &py_device_arch_info);

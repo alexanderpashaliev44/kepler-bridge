@@ -3,22 +3,41 @@ tf_kepler — Native TensorFlow 2.22+ PluggableDevice & Keras 3 GPU Stack for NV
 (sm_30 GK104/106/107 | sm_32 GK20A | sm_35 GK110/GK208 | sm_37 GK210 Tesla K80)
 
 Provides TWO real execution paths (zero fakes):
-  1. Native TensorFlow PluggableDevice C++ Plugin (`tf_kepler_plugin.dll`):
+  1. Native TensorFlow PluggableDevice C++ Plugin (`tf_kepler_plugin.dll` / `libtf_kepler_plugin.so`):
      Implements the official TensorFlow StreamExecutor C API (`SE_InitPlugin`) and
-     C Kernel API (`TF_InitKernel`) — registering `/device:KEPLER:0`, `/device:KEPLER:1`, ...
-     with zero-copy VRAM tensors directly inside `tf.config.list_physical_devices('KEPLER')`!
-  2. Dual-GPU Split-M & Keras 3 helpers (`kepler_matmul`, `KeplerDense`, `kepler_softmax`,
-     `kepler_layernorm`) backed by `kepler_shim.dll`.
+     C Kernel API (`TF_InitKernel`) — registering `/device:KEPLER:0..N`!
+  2. Cross-platform `kepler_shim` helpers (`kepler_matmul`, `KeplerDense`, `kepler_softmax`,
+     `kepler_layernorm`) supporting both Windows and Linux.
 """
+from __future__ import annotations
+
 import ctypes
 import os
+import sys
 import numpy as np
 import tensorflow as tf
 from tensorflow.python.framework import load_library as _tf_load_lib
 
-_BUILD_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "build"))
-_DLL_PATH = os.path.join(_BUILD_DIR, "kepler_shim.dll")
-_TF_PLUGIN_PATH = os.path.join(_BUILD_DIR, "tf_kepler_plugin.dll")
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_CANDIDATE_DIRS = [
+    os.path.abspath(os.path.join(_HERE, "..", "kepler_bins")),
+    os.path.abspath(os.path.join(_HERE, "..", "..", "build", "bin")),
+    os.path.abspath(os.path.join(_HERE, "..", "..", "build", "Release")),
+    os.path.abspath(os.path.join(_HERE, "..", "..", "build")),
+]
+
+_SHIM_NAMES = ["kepler_shim.dll"] if sys.platform == "win32" else ["libkepler_shim.so", "kepler_shim.so"]
+_TF_PLUGIN_NAMES = ["tf_kepler_plugin.dll"] if sys.platform == "win32" else ["libtf_kepler_plugin.so", "tf_kepler_plugin.so"]
+
+
+def _find_binary(names: list[str]) -> str | None:
+    for d in _CANDIDATE_DIRS:
+        for nm in names:
+            cand = os.path.join(d, nm)
+            if os.path.isfile(cand):
+                return cand
+    return None
+
 
 _lib = None
 _plugin_lib = None
@@ -27,18 +46,20 @@ _plugin_error = ""
 
 
 def load_native_plugin() -> bool:
-    """Load the native C++ TensorFlow PluggableDevice DLL (registers /device:KEPLER:*)."""
+    """Load the native C++ TensorFlow PluggableDevice shared library (registers /device:KEPLER:*)."""
     global _plugin_loaded, _plugin_lib, _plugin_error
     if _plugin_loaded:
         return True
-    if not os.path.exists(_TF_PLUGIN_PATH):
-        _plugin_error = f"tf_kepler_plugin.dll not found at {_TF_PLUGIN_PATH}"
+    plugin_path = _find_binary(_TF_PLUGIN_NAMES)
+    if not plugin_path:
+        _plugin_error = f"{_TF_PLUGIN_NAMES[0]} not found in {_CANDIDATE_DIRS}"
         return False
     try:
-        if hasattr(os, "add_dll_directory") and os.path.isdir(_BUILD_DIR):
-            os.add_dll_directory(_BUILD_DIR)
-        _tf_load_lib.load_pluggable_device_library(_TF_PLUGIN_PATH)
-        _plugin_lib = ctypes.CDLL(_TF_PLUGIN_PATH)
+        pdir = os.path.dirname(plugin_path)
+        if hasattr(os, "add_dll_directory") and os.path.isdir(pdir):
+            os.add_dll_directory(pdir)
+        _tf_load_lib.load_pluggable_device_library(plugin_path)
+        _plugin_lib = ctypes.CDLL(plugin_path)
         _plugin_lib.kb_tf_plugin_kernel_calls.restype = ctypes.c_uint64
         _plugin_lib.kb_tf_plugin_reset_calls.restype = None
         _plugin_loaded = True
@@ -48,7 +69,6 @@ def load_native_plugin() -> bool:
         return False
 
 
-# Auto-register /device:KEPLER:* on import before TF eager context initializes
 load_native_plugin()
 
 
@@ -75,9 +95,13 @@ def _load():
     global _lib
     if _lib is not None:
         return _lib
-    if not os.path.exists(_DLL_PATH):
-        raise FileNotFoundError(f"kepler_shim.dll not found at {_DLL_PATH}")
-    _lib = ctypes.CDLL(_DLL_PATH)
+    dll_path = _find_binary(_SHIM_NAMES)
+    if not dll_path:
+        raise FileNotFoundError(f"{_SHIM_NAMES[0]} not found in {_CANDIDATE_DIRS}")
+    pdir = os.path.dirname(dll_path)
+    if hasattr(os, "add_dll_directory") and os.path.isdir(pdir):
+        os.add_dll_directory(pdir)
+    _lib = ctypes.CDLL(dll_path)
 
     _lib.kb_init.restype = ctypes.c_int
     _lib.kb_device_count.restype = ctypes.c_int
@@ -110,7 +134,7 @@ def _load():
     _lib.kb_relu.argtypes = [ctypes.c_int, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_size_t]
 
     if _lib.kb_init() != 1:
-        raise RuntimeError("KeplerBridge HAL failed to initialize")
+        raise RuntimeError("KeplerBridge HAL failed to initialize (no Kepler sm_3x GPU active)")
     return _lib
 
 
@@ -122,7 +146,10 @@ def is_available() -> bool:
 
 
 def device_count() -> int:
-    return _load().kb_device_count()
+    try:
+        return int(_load().kb_device_count())
+    except Exception:
+        return 0
 
 
 def temperature_c(dev: int = 0) -> int:
@@ -273,7 +300,6 @@ class KeplerDense(tf.keras.layers.Layer):
                 return tf.nn.silu(y)
             return y
 
-        # Fallback when native plugin DLL is not built
         if not tf.executing_eagerly():
             y = tf.matmul(inputs, self.w) + self.b
         else:

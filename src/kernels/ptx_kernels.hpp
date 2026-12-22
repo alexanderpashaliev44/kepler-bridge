@@ -1293,9 +1293,223 @@ D_AW: ret;
 }
 )PTX";
 
+// ============================================================================
+// Part 5: Extended Transformer / Math / Lookup / Mask / ArgMax PTX 5.0 Kernels
+// Zero register spills (<= 16 regs/thread across sm_30..sm_37)
+// ============================================================================
+inline constexpr const char* kKeplerCorePtxPart5 = R"PTX(
+.visible .entry exp_f32(.param .u64 x_ptr, .param .u64 out_ptr, .param .u64 n) {
+    .reg .pred %p; .reg .u64 %rd<5>; .reg .u32 %r<4>; .reg .f32 %f<3>;
+    mov.u32 %r0, %ctaid.x; mov.u32 %r1, %ntid.x; mov.u32 %r2, %tid.x; mad.lo.u32 %r3, %r0, %r1, %r2;
+    cvt.u64.u32 %rd0, %r3; ld.param.u64 %rd1, [n]; setp.ge.u64 %p, %rd0, %rd1; @%p bra D_EXP;
+    shl.b64 %rd2, %rd0, 2; ld.param.u64 %rd3, [x_ptr]; ld.param.u64 %rd4, [out_ptr];
+    add.u64 %rd3, %rd3, %rd2; add.u64 %rd4, %rd4, %rd2;
+    ld.global.f32 %f0, [%rd3]; mul.f32 %f1, %f0, 0f3FB8AA3B; ex2.approx.ftz.f32 %f2, %f1;
+    st.global.f32 [%rd4], %f2;
+D_EXP: ret;
+}
+
+.visible .entry log_f32(.param .u64 x_ptr, .param .u64 out_ptr, .param .u64 n) {
+    .reg .pred %p; .reg .u64 %rd<5>; .reg .u32 %r<4>; .reg .f32 %f<3>;
+    mov.u32 %r0, %ctaid.x; mov.u32 %r1, %ntid.x; mov.u32 %r2, %tid.x; mad.lo.u32 %r3, %r0, %r1, %r2;
+    cvt.u64.u32 %rd0, %r3; ld.param.u64 %rd1, [n]; setp.ge.u64 %p, %rd0, %rd1; @%p bra D_LOG;
+    shl.b64 %rd2, %rd0, 2; ld.param.u64 %rd3, [x_ptr]; ld.param.u64 %rd4, [out_ptr];
+    add.u64 %rd3, %rd3, %rd2; add.u64 %rd4, %rd4, %rd2;
+    ld.global.f32 %f0, [%rd3]; lg2.approx.ftz.f32 %f1, %f0; mul.f32 %f2, %f1, 0f3F317218;
+    st.global.f32 [%rd4], %f2;
+D_LOG: ret;
+}
+
+.visible .entry sqrt_f32(.param .u64 x_ptr, .param .u64 out_ptr, .param .u64 n) {
+    .reg .pred %p; .reg .u64 %rd<5>; .reg .u32 %r<4>; .reg .f32 %f<2>;
+    mov.u32 %r0, %ctaid.x; mov.u32 %r1, %ntid.x; mov.u32 %r2, %tid.x; mad.lo.u32 %r3, %r0, %r1, %r2;
+    cvt.u64.u32 %rd0, %r3; ld.param.u64 %rd1, [n]; setp.ge.u64 %p, %rd0, %rd1; @%p bra D_SQRT;
+    shl.b64 %rd2, %rd0, 2; ld.param.u64 %rd3, [x_ptr]; ld.param.u64 %rd4, [out_ptr];
+    add.u64 %rd3, %rd3, %rd2; add.u64 %rd4, %rd4, %rd2;
+    ld.global.f32 %f0, [%rd3]; sqrt.rn.f32 %f1, %f0; st.global.f32 [%rd4], %f1;
+D_SQRT: ret;
+}
+
+.visible .entry rsqrt_f32(.param .u64 x_ptr, .param .u64 out_ptr, .param .u64 n) {
+    .reg .pred %p; .reg .u64 %rd<5>; .reg .u32 %r<4>; .reg .f32 %f<2>;
+    mov.u32 %r0, %ctaid.x; mov.u32 %r1, %ntid.x; mov.u32 %r2, %tid.x; mad.lo.u32 %r3, %r0, %r1, %r2;
+    cvt.u64.u32 %rd0, %r3; ld.param.u64 %rd1, [n]; setp.ge.u64 %p, %rd0, %rd1; @%p bra D_RSQ;
+    shl.b64 %rd2, %rd0, 2; ld.param.u64 %rd3, [x_ptr]; ld.param.u64 %rd4, [out_ptr];
+    add.u64 %rd3, %rd3, %rd2; add.u64 %rd4, %rd4, %rd2;
+    ld.global.f32 %f0, [%rd3]; rsqrt.approx.ftz.f32 %f1, %f0; st.global.f32 [%rd4], %f1;
+D_RSQ: ret;
+}
+
+.visible .entry sin_f32(.param .u64 x_ptr, .param .u64 out_ptr, .param .u64 n) {
+    .reg .pred %p; .reg .u64 %rd<5>; .reg .u32 %r<4>; .reg .f32 %f<2>;
+    mov.u32 %r0, %ctaid.x; mov.u32 %r1, %ntid.x; mov.u32 %r2, %tid.x; mad.lo.u32 %r3, %r0, %r1, %r2;
+    cvt.u64.u32 %rd0, %r3; ld.param.u64 %rd1, [n]; setp.ge.u64 %p, %rd0, %rd1; @%p bra D_SIN;
+    shl.b64 %rd2, %rd0, 2; ld.param.u64 %rd3, [x_ptr]; ld.param.u64 %rd4, [out_ptr];
+    add.u64 %rd3, %rd3, %rd2; add.u64 %rd4, %rd4, %rd2;
+    ld.global.f32 %f0, [%rd3]; sin.approx.ftz.f32 %f1, %f0; st.global.f32 [%rd4], %f1;
+D_SIN: ret;
+}
+
+.visible .entry cos_f32(.param .u64 x_ptr, .param .u64 out_ptr, .param .u64 n) {
+    .reg .pred %p; .reg .u64 %rd<5>; .reg .u32 %r<4>; .reg .f32 %f<2>;
+    mov.u32 %r0, %ctaid.x; mov.u32 %r1, %ntid.x; mov.u32 %r2, %tid.x; mad.lo.u32 %r3, %r0, %r1, %r2;
+    cvt.u64.u32 %rd0, %r3; ld.param.u64 %rd1, [n]; setp.ge.u64 %p, %rd0, %rd1; @%p bra D_COS;
+    shl.b64 %rd2, %rd0, 2; ld.param.u64 %rd3, [x_ptr]; ld.param.u64 %rd4, [out_ptr];
+    add.u64 %rd3, %rd3, %rd2; add.u64 %rd4, %rd4, %rd2;
+    ld.global.f32 %f0, [%rd3]; cos.approx.ftz.f32 %f1, %f0; st.global.f32 [%rd4], %f1;
+D_COS: ret;
+}
+
+.visible .entry neg_f32(.param .u64 x_ptr, .param .u64 out_ptr, .param .u64 n) {
+    .reg .pred %p; .reg .u64 %rd<5>; .reg .u32 %r<4>; .reg .f32 %f<2>;
+    mov.u32 %r0, %ctaid.x; mov.u32 %r1, %ntid.x; mov.u32 %r2, %tid.x; mad.lo.u32 %r3, %r0, %r1, %r2;
+    cvt.u64.u32 %rd0, %r3; ld.param.u64 %rd1, [n]; setp.ge.u64 %p, %rd0, %rd1; @%p bra D_NEG;
+    shl.b64 %rd2, %rd0, 2; ld.param.u64 %rd3, [x_ptr]; ld.param.u64 %rd4, [out_ptr];
+    add.u64 %rd3, %rd3, %rd2; add.u64 %rd4, %rd4, %rd2;
+    ld.global.f32 %f0, [%rd3]; neg.f32 %f1, %f0; st.global.f32 [%rd4], %f1;
+D_NEG: ret;
+}
+
+.visible .entry abs_f32(.param .u64 x_ptr, .param .u64 out_ptr, .param .u64 n) {
+    .reg .pred %p; .reg .u64 %rd<5>; .reg .u32 %r<4>; .reg .f32 %f<2>;
+    mov.u32 %r0, %ctaid.x; mov.u32 %r1, %ntid.x; mov.u32 %r2, %tid.x; mad.lo.u32 %r3, %r0, %r1, %r2;
+    cvt.u64.u32 %rd0, %r3; ld.param.u64 %rd1, [n]; setp.ge.u64 %p, %rd0, %rd1; @%p bra D_ABS;
+    shl.b64 %rd2, %rd0, 2; ld.param.u64 %rd3, [x_ptr]; ld.param.u64 %rd4, [out_ptr];
+    add.u64 %rd3, %rd3, %rd2; add.u64 %rd4, %rd4, %rd2;
+    ld.global.f32 %f0, [%rd3]; abs.f32 %f1, %f0; st.global.f32 [%rd4], %f1;
+D_ABS: ret;
+}
+
+.visible .entry embedding_i64(
+    .param .u64 w_ptr, .param .u64 idx_ptr, .param .u64 out_ptr,
+    .param .u32 total_elems, .param .u32 dim, .param .u32 vocab
+) {
+    .reg .pred %p, %pbad; .reg .u64 %rd<9>; .reg .u32 %r<8>; .reg .f32 %f0;
+    mov.u32 %r0, %ctaid.x; mov.u32 %r1, %ntid.x; mov.u32 %r2, %tid.x; mad.lo.u32 %r3, %r0, %r1, %r2;
+    ld.param.u32 %r4, [total_elems]; setp.ge.u32 %p, %r3, %r4; @%p bra D_EMB64;
+    ld.param.u32 %r5, [dim]; div.u32 %r6, %r3, %r5; rem.u32 %r7, %r3, %r5;
+    cvt.u64.u32 %rd0, %r6; shl.b64 %rd0, %rd0, 3;
+    ld.param.u64 %rd1, [idx_ptr]; add.u64 %rd1, %rd1, %rd0;
+    ld.global.s64 %rd2, [%rd1];
+    ld.param.u32 %r4, [vocab]; cvt.u64.u32 %rd3, %r4;
+    mov.f32 %f0, 0f00000000;
+    setp.lt.s64 %pbad, %rd2, 0; @%pbad bra W_EMB64;
+    setp.ge.u64 %pbad, %rd2, %rd3; @%pbad bra W_EMB64;
+    cvt.u64.u32 %rd4, %r5; cvt.u64.u32 %rd5, %r7;
+    mad.lo.u64 %rd6, %rd2, %rd4, %rd5; shl.b64 %rd6, %rd6, 2;
+    ld.param.u64 %rd7, [w_ptr]; add.u64 %rd7, %rd7, %rd6;
+    ld.global.f32 %f0, [%rd7];
+W_EMB64:
+    cvt.u64.u32 %rd8, %r3; shl.b64 %rd8, %rd8, 2;
+    ld.param.u64 %rd7, [out_ptr]; add.u64 %rd7, %rd7, %rd8;
+    st.global.f32 [%rd7], %f0;
+D_EMB64: ret;
+}
+
+.visible .entry embedding_i32(
+    .param .u64 w_ptr, .param .u64 idx_ptr, .param .u64 out_ptr,
+    .param .u32 total_elems, .param .u32 dim, .param .u32 vocab
+) {
+    .reg .pred %p, %pbad; .reg .u64 %rd<8>; .reg .u32 %r<9>; .reg .s32 %rs0; .reg .f32 %f0;
+    mov.u32 %r0, %ctaid.x; mov.u32 %r1, %ntid.x; mov.u32 %r2, %tid.x; mad.lo.u32 %r3, %r0, %r1, %r2;
+    ld.param.u32 %r4, [total_elems]; setp.ge.u32 %p, %r3, %r4; @%p bra D_EMB32;
+    ld.param.u32 %r5, [dim]; div.u32 %r6, %r3, %r5; rem.u32 %r7, %r3, %r5;
+    cvt.u64.u32 %rd0, %r6; shl.b64 %rd0, %rd0, 2;
+    ld.param.u64 %rd1, [idx_ptr]; add.u64 %rd1, %rd1, %rd0;
+    ld.global.s32 %rs0, [%rd1];
+    ld.param.u32 %r8, [vocab];
+    mov.f32 %f0, 0f00000000;
+    setp.lt.s32 %pbad, %rs0, 0; @%pbad bra W_EMB32;
+    mov.b32 %r4, %rs0; setp.ge.u32 %pbad, %r4, %r8; @%pbad bra W_EMB32;
+    cvt.u64.u32 %rd2, %r4; cvt.u64.u32 %rd3, %r5; cvt.u64.u32 %rd4, %r7;
+    mad.lo.u64 %rd5, %rd2, %rd3, %rd4; shl.b64 %rd5, %rd5, 2;
+    ld.param.u64 %rd6, [w_ptr]; add.u64 %rd6, %rd6, %rd5;
+    ld.global.f32 %f0, [%rd6];
+W_EMB32:
+    cvt.u64.u32 %rd7, %r3; shl.b64 %rd7, %rd7, 2;
+    ld.param.u64 %rd6, [out_ptr]; add.u64 %rd6, %rd6, %rd7;
+    st.global.f32 [%rd6], %f0;
+D_EMB32: ret;
+}
+
+.visible .entry masked_fill_u8(.param .u64 io_ptr, .param .u64 mask_ptr, .param .u64 n, .param .f32 val) {
+    .reg .pred %p, %pm; .reg .u64 %rd<5>; .reg .u32 %r<5>; .reg .f32 %f0;
+    mov.u32 %r0, %ctaid.x; mov.u32 %r1, %ntid.x; mov.u32 %r2, %tid.x; mad.lo.u32 %r3, %r0, %r1, %r2;
+    cvt.u64.u32 %rd0, %r3; ld.param.u64 %rd1, [n]; setp.ge.u64 %p, %rd0, %rd1; @%p bra D_MF;
+    ld.param.u64 %rd2, [mask_ptr]; add.u64 %rd2, %rd2, %rd0;
+    ld.global.u8 %r4, [%rd2]; setp.eq.u32 %pm, %r4, 0; @%pm bra D_MF;
+    shl.b64 %rd3, %rd0, 2; ld.param.u64 %rd4, [io_ptr]; add.u64 %rd4, %rd4, %rd3;
+    ld.param.f32 %f0, [val]; st.global.f32 [%rd4], %f0;
+D_MF: ret;
+}
+
+.visible .entry where_u8(.param .u64 cond_ptr, .param .u64 x_ptr, .param .u64 y_ptr, .param .u64 out_ptr, .param .u64 n) {
+    .reg .pred %p, %pc; .reg .u64 %rd<7>; .reg .u32 %r<5>; .reg .f32 %f<3>;
+    mov.u32 %r0, %ctaid.x; mov.u32 %r1, %ntid.x; mov.u32 %r2, %tid.x; mad.lo.u32 %r3, %r0, %r1, %r2;
+    cvt.u64.u32 %rd0, %r3; ld.param.u64 %rd1, [n]; setp.ge.u64 %p, %rd0, %rd1; @%p bra D_WH;
+    ld.param.u64 %rd2, [cond_ptr]; add.u64 %rd2, %rd2, %rd0; ld.global.u8 %r4, [%rd2];
+    shl.b64 %rd3, %rd0, 2;
+    ld.param.u64 %rd4, [x_ptr]; add.u64 %rd4, %rd4, %rd3; ld.global.f32 %f0, [%rd4];
+    ld.param.u64 %rd5, [y_ptr]; add.u64 %rd5, %rd5, %rd3; ld.global.f32 %f1, [%rd5];
+    setp.ne.u32 %pc, %r4, 0; selp.f32 %f2, %f0, %f1, %pc;
+    ld.param.u64 %rd6, [out_ptr]; add.u64 %rd6, %rd6, %rd3; st.global.f32 [%rd6], %f2;
+D_WH: ret;
+}
+
+.visible .entry argmax_row(.param .u64 x_ptr, .param .u64 out_ptr, .param .u32 rows, .param .u32 cols) {
+    .shared .align 4 .f32 s_val[256];
+    .shared .align 4 .u32 s_idx[256];
+    .reg .pred %p, %pcmp; .reg .u64 %rd<6>; .reg .u32 %r<12>; .reg .f32 %f<4>;
+    mov.u32 %r0, %ctaid.x; ld.param.u32 %r1, [rows]; setp.ge.u32 %p, %r0, %r1; @%p bra D_AMX;
+    mov.u32 %r2, %tid.x; ld.param.u32 %r3, [cols];
+    mov.f32 %f0, 0fFF800000; mov.u32 %r4, 0;
+    cvt.u64.u32 %rd0, %r0; cvt.u64.u32 %rd1, %r3; mul.lo.u64 %rd0, %rd0, %rd1; shl.b64 %rd0, %rd0, 2;
+    ld.param.u64 %rd2, [x_ptr]; add.u64 %rd2, %rd2, %rd0;
+    mov.u32 %r5, %r2;
+L_AMX_SCAN:
+    setp.ge.u32 %p, %r5, %r3; @%p bra L_AMX_RED;
+    cvt.u64.u32 %rd3, %r5; shl.b64 %rd3, %rd3, 2; add.u64 %rd4, %rd2, %rd3;
+    ld.global.f32 %f1, [%rd4];
+    setp.gt.f32 %pcmp, %f1, %f0;
+    @%pcmp mov.f32 %f0, %f1;
+    @%pcmp mov.u32 %r4, %r5;
+    add.u32 %r5, %r5, 256;
+    bra L_AMX_SCAN;
+L_AMX_RED:
+    shl.b32 %r6, %r2, 2;
+    mov.u32 %r7, s_val; add.u32 %r7, %r7, %r6; st.shared.f32 [%r7], %f0;
+    mov.u32 %r8, s_idx; add.u32 %r8, %r8, %r6; st.shared.u32 [%r8], %r4;
+    bar.sync 0;
+    mov.u32 %r9, 128;
+L_AMX_TREE:
+    setp.eq.u32 %p, %r9, 0; @%p bra L_AMX_OUT;
+    setp.ge.u32 %p, %r2, %r9; @%p bra L_AMX_SYNC;
+    add.u32 %r10, %r2, %r9; shl.b32 %r10, %r10, 2;
+    mov.u32 %r11, s_val; add.u32 %r11, %r11, %r10; ld.shared.f32 %f2, [%r11];
+    mov.u32 %r11, s_idx; add.u32 %r11, %r11, %r10; ld.shared.u32 %r5, [%r11];
+    ld.shared.f32 %f1, [%r7]; ld.shared.u32 %r4, [%r8];
+    setp.gt.f32 %pcmp, %f2, %f1;
+    @%pcmp st.shared.f32 [%r7], %f2;
+    @%pcmp st.shared.u32 [%r8], %r5;
+    setp.eq.f32 %pcmp, %f2, %f1; @%pcmp setp.lt.u32 %pcmp, %r5, %r4;
+    @%pcmp st.shared.u32 [%r8], %r5;
+L_AMX_SYNC:
+    bar.sync 0;
+    shr.u32 %r9, %r9, 1;
+    bra L_AMX_TREE;
+L_AMX_OUT:
+    setp.ne.u32 %p, %r2, 0; @%p bra D_AMX;
+    ld.shared.u32 %r4, [%r8]; cvt.u64.u32 %rd4, %r4;
+    cvt.u64.u32 %rd5, %r0; shl.b64 %rd5, %rd5, 3;
+    ld.param.u64 %rd3, [out_ptr]; add.u64 %rd3, %rd3, %rd5;
+    st.global.u64 [%rd3], %rd4;
+D_AMX: ret;
+}
+)PTX";
+
 inline std::string get_kepler_core_ptx(const KeplerArchProfile& arch = {}) {
     std::string s;
-    s.reserve(64 * 1024);
+    s.reserve(76 * 1024);
     const int sm = (arch.sm_arch >= 30) ? arch.sm_arch : 30;
     s += ".version 5.0\n";
     s += ".target sm_" + std::to_string(sm) + "\n";
@@ -1321,6 +1535,7 @@ inline std::string get_kepler_core_ptx(const KeplerArchProfile& arch = {}) {
     s += kKeplerCorePtxPart3b;
     s += kKeplerCorePtxPart3c;
     s += kKeplerCorePtxPart4;
+    s += kKeplerCorePtxPart5;
     return s;
 }
 

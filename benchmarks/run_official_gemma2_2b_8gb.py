@@ -14,7 +14,7 @@ import os
 import sys
 import time
 
-os.environ.setdefault("HF_HOME", r"D:\KeplerBridge_Env\hf_cache")
+# Respect user's standard HuggingFace cache (~/.cache/huggingface or HF_HOME env var)
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "python"))
 
@@ -61,8 +61,12 @@ def move_non_linear_fp32(module: nn.Module, dev: torch.device):
 
 def run_gemma2_2b_8gb(prompt: str = "Explain why dual-GPU Kepler GK104 cards excel at sharded neural networks in two sentences:",
                       max_new_tokens: int = 24):
-    assert torch_kepler.is_available(), "GRID K2 not available"
-    assert torch_kepler.device_count() >= 2, "Requires both GRID K2 GK104 dies (2x 4 GB)"
+    assert torch_kepler.is_available(), "No NVIDIA Kepler (sm_3x) GPU detected"
+    ndev = torch_kepler.device_count()
+    total_vram_gb = sum(torch_kepler.total_vram_mb(i) for i in range(ndev)) / 1024.0
+    assert total_vram_gb >= 5.5, (
+        f"Gemma 2 2B-IT (~5.23 GB FP16) requires >= 6 GB combined Kepler VRAM (detected {ndev} GPU(s), {total_vram_gb:.2f} GB)"
+    )
 
     torch_kepler.empty_cache()
     torch_kepler.reset_op_counters()
@@ -78,9 +82,9 @@ def run_gemma2_2b_8gb(prompt: str = "Explain why dual-GPU Kepler GK104 cards exc
     print(f"  Loaded {total_params/1e9:.2f}B params ({total_params*2/(1024**3):.2f} GB FP16) in {time.perf_counter()-t0:.1f}s")
 
     d0 = torch.device("kepler:0")
-    d1 = torch.device("kepler:1")
+    d1 = torch.device("kepler:1") if ndev >= 2 else d0
     n_layers = len(model.model.layers)
-    split = 11  # 11 layers + 1.15 GB embed on Die 0 (~2.85 GB); 15 layers on Die 1 (~2.33 GB) -> 5.18 GB total!
+    split = 11 if ndev >= 2 else n_layers
 
     # Keep CPU float32 copy of embedding table for O(1) input lookup, keep FP16 copy on kepler:0 for GPU lm_head!
     embed_cpu_f32 = model.model.embed_tokens.weight.detach().to(torch.float32).clone()
@@ -97,10 +101,10 @@ def run_gemma2_2b_8gb(prompt: str = "Explain why dual-GPU Kepler GK104 cards exc
     gc.collect()
 
     vram0 = torch_kepler.memory_allocated(0) / (1024**3)
-    vram1 = torch_kepler.memory_allocated(1) / (1024**3)
+    vram1 = (torch_kepler.memory_allocated(1) / (1024**3)) if ndev >= 2 else 0.0
     vram_tot = vram0 + vram1
-    print(f"  LIVE VRAM ALLOCATED: kepler:0 = {vram0:.2f} GB | kepler:1 = {vram1:.2f} GB | TOTAL = {vram_tot:.2f} GB (>4.0 GB single-die wall!)")
-    assert vram_tot > 4.5, f"Expected >4.5 GB allocated across both dies, got {vram_tot:.2f} GB"
+    print(f"  LIVE VRAM ALLOCATED: kepler:0 = {vram0:.2f} GB | kepler:1 = {vram1:.2f} GB | TOTAL = {vram_tot:.2f} GB")
+    assert vram_tot > 4.5, f"Expected >4.5 GB allocated across Kepler VRAM, got {vram_tot:.2f} GB"
 
     normalizer = float(model.config.hidden_size ** 0.5)
     softcap = getattr(model.config, "final_logit_softcapping", None)
@@ -152,7 +156,8 @@ def run_gemma2_2b_8gb(prompt: str = "Explain why dual-GPU Kepler GK104 cards exc
             new_toks.append(tid)
             generated = torch.cat([generated, next_id], dim=-1)
             piece = tok.decode([tid])
-            print(f"    step {step+1:2d}/{max_new_tokens}: {(time.perf_counter()-t_s)*1000:6.1f} ms | tok={piece!r} | T0={torch_kepler.temperature_c(0)}C T1={torch_kepler.temperature_c(1)}C")
+            t1_str = f" T1={torch_kepler.temperature_c(1)}C" if ndev >= 2 else ""
+            print(f"    step {step+1:2d}/{max_new_tokens}: {(time.perf_counter()-t_s)*1000:6.1f} ms | tok={piece!r} | T0={torch_kepler.temperature_c(0)}C{t1_str}")
             if tid in eos_ids:
                 break
 

@@ -9,8 +9,8 @@ KeplerBridge brings **PyTorch `2.16.0`**, **native TensorFlow `2.22.0` (`Pluggab
 ## Architecture Overview
 
 1. **Universal Kepler HAL (`src/hal/`)**: Dynamically loads host `nvcuda.dll` (Windows) / `libcuda.so.1` (Linux), filters out non-Kepler display adapters (e.g. Fermi `sm_21`), detects per-device `KeplerArchProfile` (`sm_30/32/35/37`, 63 vs. 255 register ceiling, 48 KB vs. 112 KB SMEM on `sm_37`, `ld.global.nc` read-only cache support on `sm_32+`, `N×N` P2P topology, NVAPI/NVML thermal telemetry), and provides a power-of-two VRAM slab allocator + double-buffered pinned-ring multi-GPU fabric.
-2. **Zero-Spill Native PTX 5.0 Kernel Library (`src/kernels/`)**: 32 hand-written PTX kernels (`0 bytes stack frame, 0 spill stores, 0 spill loads` on `sm_30`), covering tiled `float4` double-buffered matrix multiplication (`52 regs`, `4 blocks/SMX`, auto-upgrading to `ld.global.nc.v4.f32` on `sm_32/35/37`), warp-shuffle `Softmax`/`LayerNorm`/`RMSNorm` (forward + backward), `im2col`/`col2im` `Conv2d` (forward + backward), `FP16`/`BF16` storage packing, and fused `AdamW`.
-3. **PyTorch `2.16.0` `PrivateUse1` Backend (`python/torch_kepler/`)**: Native C++ extension (`_kepler_C.pyd`) registering `device="kepler:0"`, `KeplerHooksInterface` (full autograd), zero-copy views (`view`/`as_strided`/`_reshape_alias`), explicit `fallback_histogram()` telemetry, and `DualGpuPipeline` multi-GPU VRAM sharding.
+2. **Zero-Spill Native PTX 5.0 Kernel Library (`src/kernels/`)**: 45 hand-written PTX kernels (`0 bytes stack frame, 0 spill stores, 0 spill loads` on `sm_30`), covering tiled `float4` double-buffered matrix multiplication (`52 regs`, `4 blocks/SMX`, auto-upgrading to `ld.global.nc.v4.f32` on `sm_32/35/37`), warp-shuffle `Softmax`/`LayerNorm`/`RMSNorm` (forward + backward), `im2col`/`col2im` `Conv2d` (forward + backward), native `Embedding` (`int64`/`int32`), `MaskedFill`, `Where`, `ArgMax`, unary math (`exp`/`log`/`sqrt`/`rsqrt`/`sin`/`cos`/`neg`/`abs`), `FP16`/`BF16` storage packing, and fused `AdamW`.
+3. **PyTorch `2.x` `PrivateUse1` Backend (`python/torch_kepler/`)**: Native C++ extension (`_kepler_C.pyd` / `_kepler_C.so`) registering `device="kepler:0"`, `KeplerHooksInterface` (full autograd), zero-copy views (`view`/`as_strided`/`_reshape_alias`), native `cat`/`embedding`/`masked_fill_`/`where`/`argmax`, explicit `fallback_histogram()` telemetry, and `1..N` GPU `KeplerPipeline` (`DualGpuPipeline` alias) VRAM sharding.
 4. **Native TensorFlow `2.22.0` `PluggableDevice` (`src/tf_plugin/tf_kepler_plugin.cpp`)**: Official StreamExecutor C API (`SE_InitPlugin`) + C Kernel API (`TF_InitKernel`) plugin registering `/physical_device:KEPLER:0..N` with zero-copy VRAM tensors, 16 native C-API ops, and native variable updates (`AssignVariableOp`/`AssignAddVariableOp`/`AssignSubVariableOp`).
 5. **Unmodified Keras `3.16.0`**: Runs natively via official `KERAS_BACKEND=torch` + `KERAS_TORCH_DEVICE=kepler:0` or `KERAS_BACKEND=tensorflow` on `/device:KEPLER:0`.
 6. **ZLUDA-Style CUDA 12 Shim & `kepler-ptx-down` CLI (`src/ptx_down/`, `src/cuda_shim/`)**: Drop-in `cu*`/`cublas*` exports (`cuFuncSetAttribute`, `cublasGemmEx`), Fatbin v2 (`0xBA55ED50`) parser with built-in LZ4 block decompressor, disk cache, and PTX `7.x/8.x` lowering (`dp4a`, `f16x2`, `bf16`, `shfl.sync`, `vote.sync`, `bar.warp.sync`, `activemask`).
@@ -36,21 +36,24 @@ Verified on dual-GK104 `sm_30` hardware (`2× 1536` CUDA cores, `2× 4 GB GDDR5`
 ## Quick Start
 
 ```bash
-# 1. Build all C++20 targets (zero CUDA Toolkit required)
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-ninja -C build
+# Option A: One-command install (auto-discovers Python, PyTorch, and TensorFlow via CMake; zero CUDA Toolkit needed)
+pip install --no-build-isolation .
 
-# 2. Inspect detected Kepler GPUs, arch profiles, and native framework plugins
-python python/kepler_cli.py doctor
+# Option B: Direct CMake build (Windows MSVC or Linux GCC/Clang)
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --parallel
 
-# 3. Run all live-silicon verification suites
-./build/test_kepler_core.exe
-./build/test_kepler_fg.exe
-python -m pytest tests/test_torch_kepler.py tests/test_tf_kepler.py
-python -m pytest tests/test_keras3_torch_kepler.py
+# 1. Inspect host CUDA driver, Kepler GPUs, compiled C++ shims, and framework plugins
+kepler doctor
 
-# 4. Standalone PTX 8.x -> Kepler lowerer & live JIT verifier
-./build/kepler-ptx-down.exe kernel_sm80.ptx -o kernel_sm30.ptx --target sm_30 --verify-jit
+# 2. Run portable build/PTX lowerer checks + live Kepler silicon verification (when sm_3x GPU present)
+kepler verify
+
+# 3. Standalone PTX 8.x -> Kepler lowerer & live JIT verifier
+kepler ptx-down kernel_sm80.ptx -o kernel_sm30.ptx --target sm_30 --verify-jit
+
+# 4. Run official HuggingFace LLM benchmarks (1..N Kepler GPUs)
+kepler bench --model gemma2
 ```
 
 ## Documentation

@@ -14,7 +14,7 @@ import os
 import sys
 import time
 
-os.environ.setdefault("HF_HOME", r"D:\KeplerBridge_Env\hf_cache")
+# Respect user's standard HuggingFace cache (~/.cache/huggingface or HF_HOME env var)
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "python"))
 
@@ -24,8 +24,12 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 
 def run_gpt2xl_8gb(prompt: str = "NVIDIA Kepler GK104 architecture features", max_new_tokens: int = 16):
-    assert torch_kepler.is_available(), "GRID K2 not available"
-    assert torch_kepler.device_count() >= 2, "Requires both GRID K2 GK104 dies (2x 4 GB)"
+    assert torch_kepler.is_available(), "No NVIDIA Kepler (sm_3x) GPU detected"
+    ndev = torch_kepler.device_count()
+    total_vram_gb = sum(torch_kepler.total_vram_mb(i) for i in range(ndev)) / 1024.0
+    assert total_vram_gb >= 6.5, (
+        f"GPT-2 XL (~6.24 GB FP32) requires >= 6.5 GB combined Kepler VRAM (detected {ndev} GPU(s), {total_vram_gb:.2f} GB)"
+    )
 
     torch_kepler.empty_cache()
     torch_kepler.reset_op_counters()
@@ -45,10 +49,9 @@ def run_gpt2xl_8gb(prompt: str = "NVIDIA Kepler GK104 architecture features", ma
     wte_cpu = model.transformer.wte.weight.detach().clone()
     wpe_cpu = model.transformer.wpe.weight.detach().clone()
 
-    # Shard across BOTH 4 GB GK104 dies (Split at layer 23/48)
     d0 = torch.device("kepler:0")
-    d1 = torch.device("kepler:1")
-    split = 23
+    d1 = torch.device("kepler:1") if ndev >= 2 else d0
+    split = 23 if ndev >= 2 else len(model.transformer.h)
 
     print(f"  Sharding across BOTH GK104 dies: [wte,wpe,h.0..{split-1}] -> kepler:0 | [h.{split}..47,ln_f] -> kepler:1")
     model.transformer.wte.to(d0)
@@ -61,10 +64,10 @@ def run_gpt2xl_8gb(prompt: str = "NVIDIA Kepler GK104 architecture features", ma
     gc.collect()
 
     vram0 = torch_kepler.memory_allocated(0) / (1024**3)
-    vram1 = torch_kepler.memory_allocated(1) / (1024**3)
+    vram1 = (torch_kepler.memory_allocated(1) / (1024**3)) if ndev >= 2 else 0.0
     vram_tot = vram0 + vram1
-    print(f"  LIVE VRAM ALLOCATED: kepler:0 = {vram0:.2f} GB | kepler:1 = {vram1:.2f} GB | TOTAL = {vram_tot:.2f} GB (>4 GB single-die wall!)")
-    assert vram_tot > 5.5, f"Expected >5.5 GB allocated across both dies, got {vram_tot:.2f} GB"
+    print(f"  LIVE VRAM ALLOCATED: kepler:0 = {vram0:.2f} GB | kepler:1 = {vram1:.2f} GB | TOTAL = {vram_tot:.2f} GB")
+    assert vram_tot > 5.5, f"Expected >5.5 GB allocated across Kepler VRAM, got {vram_tot:.2f} GB"
 
     def forward_sharded(input_ids_cpu: torch.Tensor) -> torch.Tensor:
         bsz, seqlen = input_ids_cpu.shape
@@ -94,7 +97,8 @@ def run_gpt2xl_8gb(prompt: str = "NVIDIA Kepler GK104 architecture features", ma
             next_id = torch.argmax(logits, dim=-1, keepdim=True)
             generated = torch.cat([generated, next_id], dim=-1)
             tok_txt = tok.decode(next_id[0])
-            print(f"    step {step+1:2d}/{max_new_tokens}: {(time.perf_counter()-t_s)*1000:6.1f} ms | token={tok_txt!r} | T0={torch_kepler.temperature_c(0)}C T1={torch_kepler.temperature_c(1)}C")
+            t1_str = f" T1={torch_kepler.temperature_c(1)}C" if ndev >= 2 else ""
+            print(f"    step {step+1:2d}/{max_new_tokens}: {(time.perf_counter()-t_s)*1000:6.1f} ms | token={tok_txt!r} | T0={torch_kepler.temperature_c(0)}C{t1_str}")
 
     torch_kepler.synchronize()
     dt = time.perf_counter() - t_gen0
